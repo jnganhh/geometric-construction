@@ -227,6 +227,7 @@ export default function App() {
       else if (k === 's') setTool('segment');
       else if (k === 'r') setTool('ray');
       else if (k === 'e') setTool('eraser');
+      else if (k === 'g') setSnapGrid((s) => !s);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -762,14 +763,16 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setSnapGrid((s) => !s)}
-                  title="Toggle 0.5 cm grid snap"
-                  className={`p-1.5 rounded-md border transition-colors ${
+                  aria-pressed={snapGrid}
+                  title="Toggle 0.5 cm Snap to Grid (G) — turn off for freehand positioning"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
                     snapGrid
-                      ? 'bg-slate-100 text-slate-900 border-slate-300'
-                      : 'bg-white text-slate-500 border-slate-200 hover:text-slate-800'
+                      ? 'bg-sky-50 text-sky-900 border-sky-300'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
                   }`}
                 >
-                  <Grid className="w-4 h-4" />
+                  <Grid className="w-3.5 h-3.5" />
+                  <span>{snapGrid ? 'Snap: On' : 'Snap: Off'}</span>
                 </button>
                 <button
                   type="button"

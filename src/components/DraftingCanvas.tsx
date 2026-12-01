@@ -235,13 +235,12 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
       };
     }
 
-    // 3. Soft magnetic lock to 0.5 cm grid intersections only when very close (< 0.10 cm)
+    // 3. Snap cleanly to 0.5 cm grid intersections when Snap to Grid is enabled;
+    // when Snap to Grid is OFF, glide smoothly with full continuous precision.
     if (snapGrid) {
       const gx = Math.round(clamped.x * 2) / 2;
       const gy = Math.round(clamped.y * 2) / 2;
-      if (Math.hypot(clamped.x - gx, clamped.y - gy) <= 0.1) {
-        return { point: { x: gx, y: gy }, kind: 'grid' };
-      }
+      return { point: clampWorldPoint({ x: gx, y: gy }, 0.5), kind: 'grid' };
     }
 
     return { point: clamped, kind: 'grid' };
@@ -370,10 +369,12 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
         rawUnclamped.x - protractor.center.x
       );
       let ang = rawAng - drag.angleOffset;
-      const deg = radToDeg(ang);
-      const nearest5 = Math.round(deg / 5) * 5;
-      if (Math.abs(deg - nearest5) < 1.8) {
-        ang = degToRad(nearest5);
+      if (snapGrid) {
+        const deg = radToDeg(ang);
+        const nearest5 = Math.round(deg / 5) * 5;
+        if (Math.abs(deg - nearest5) < 1.8) {
+          ang = degToRad(nearest5);
+        }
       }
       onChangeProtractor({ ...protractor, rotation: ang });
       return;
@@ -411,10 +412,12 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
         rawUnclamped.x - ruler.origin.x
       );
       let ang = rawAng - drag.angleOffset;
-      const deg = radToDeg(ang);
-      const nearest5 = Math.round(deg / 5) * 5;
-      if (Math.abs(deg - nearest5) < 1.8) {
-        ang = degToRad(nearest5);
+      if (snapGrid) {
+        const deg = radToDeg(ang);
+        const nearest5 = Math.round(deg / 5) * 5;
+        if (Math.abs(deg - nearest5) < 1.8) {
+          ang = degToRad(nearest5);
+        }
       }
       onChangeRuler({ ...ruler, rotation: ang });
       return;
