@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
+  BookmarkCheck,
+  BookmarkPlus,
+  Circle,
   CircleDot,
   Compass,
   Eraser,
@@ -17,10 +21,12 @@ import {
 import {
   CanvasSnapshot,
   CompassState,
+  DetectedTriangle,
   DraftArc,
   DraftPoint,
   Point2D,
   ProtractorState,
+  RecordedTriangle,
   RulerState,
   ToolMode,
   TriangleConstraint,
@@ -36,10 +42,37 @@ import {
   radToDeg,
   verifyConstruction,
 } from './utils/geometryMath';
+import {
+  createRecordedTriangle,
+  isTriangleAlreadyRecorded,
+} from './utils/triangleCompare';
 import { MPM2D_CHALLENGES } from './data/challenges';
 import { DraftingCanvas } from './components/DraftingCanvas';
 import { ConstraintPanel } from './components/ConstraintPanel';
 import { LatexExportModal } from './components/LatexExportModal';
+import { TriangleCompareWorkspace } from './components/TriangleCompareWorkspace';
+
+const RECORDED_STORAGE_KEY = 'mpm2d-drafting-recorded-triangles-v1';
+
+function loadSavedRecordedTriangles(): RecordedTriangle[] {
+  try {
+    const raw = window.localStorage.getItem(RECORDED_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item) =>
+        item &&
+        typeof item.id === 'string' &&
+        Array.isArray(item.vertices) &&
+        item.vertices.length === 3 &&
+        Array.isArray(item.sides) &&
+        Array.isArray(item.angles)
+    );
+  } catch {
+    return [];
+  }
+}
 
 const EMPTY_SNAPSHOT: CanvasSnapshot = {
   points: [],
@@ -107,6 +140,22 @@ export default function App() {
   const [showGhost, setShowGhost] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
 
+  // Recorded triangles for similarity / congruence matching
+  const [recordedTriangles, setRecordedTriangles] = useState<RecordedTriangle[]>(() =>
+    loadSavedRecordedTriangles()
+  );
+  const [selectedCompareId1, setSelectedCompareId1] = useState<string | null>(null);
+  const [selectedCompareId2, setSelectedCompareId2] = useState<string | null>(null);
+  const [lastRecordedNotice, setLastRecordedNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(RECORDED_STORAGE_KEY, JSON.stringify(recordedTriangles));
+    } catch {
+      // ignore quota / privacy-mode errors
+    }
+  }, [recordedTriangles]);
+
   // Virtual instrument states
   const [compass, setCompass] = useState<CompassState>(INITIAL_COMPASS);
   const [protractor, setProtractor] = useState<ProtractorState>(INITIAL_PROTRACTOR);
@@ -117,6 +166,11 @@ export default function App() {
 
   const feasibility = useMemo(() => analyzeConstraint(activeConstraint), [activeConstraint]);
   const detectedTriangles = useMemo(() => detectTriangles(snapshot), [snapshot]);
+
+  const unrecordedCanvasTriangles = useMemo(
+    () => detectedTriangles.filter((tri) => !isTriangleAlreadyRecorded(tri, recordedTriangles)),
+    [detectedTriangles, recordedTriangles]
+  );
 
   const verification = useMemo(
     () => verifyConstruction(snapshot, activeConstraint, feasibility, impossibleDeclared),
@@ -304,7 +358,7 @@ export default function App() {
     }));
   };
 
-  // Sweep a clean 140° arc centered around the current compass angle (accessible one-click arc draw!)
+  // Sweep a clean 130° arc centered around the current compass angle (accessible one-click arc draw!)
   const handleQuickSweepCompassArc = () => {
     const halfSpan = degToRad(65);
     handleAddArc({
@@ -315,6 +369,94 @@ export default function App() {
       sweepCcw: false,
       isFullCircle: false,
     });
+  };
+
+  // Draw a complete circle at the current compass centre & radius
+  const handleQuickSweepFullCircle = () => {
+    handleAddArc({
+      center: { ...compass.center },
+      radius: compass.radius,
+      startAngle: 0,
+      endAngle: Math.PI * 2,
+      sweepCcw: false,
+      isFullCircle: true,
+    });
+  };
+
+  // Record a constructed triangle so it can be matched & compared for similarity / congruence
+  const handleRecordTriangle = (tri: DetectedTriangle) => {
+    setRecordedTriangles((prev) => {
+      const nextNum = prev.length + 1;
+      const rec = createRecordedTriangle(tri, nextNum);
+      const updated = [...prev, rec];
+      if (updated.length === 1) {
+        setSelectedCompareId1(rec.id);
+      } else {
+        setSelectedCompareId1(updated[updated.length - 2].id);
+        setSelectedCompareId2(rec.id);
+      }
+      setLastRecordedNotice(
+        `Recorded ${rec.name} (△${rec.vertexLabels.join('')}).`
+      );
+      return updated;
+    });
+  };
+
+  const handleRecordCanvasTriangles = () => {
+    const toAdd = unrecordedCanvasTriangles.length > 0 ? unrecordedCanvasTriangles : detectedTriangles;
+    if (toAdd.length === 0) return;
+    setRecordedTriangles((prev) => {
+      let count = prev.length;
+      const added = toAdd.map((tri) => {
+        count += 1;
+        return createRecordedTriangle(tri, count);
+      });
+      const updated = [...prev, ...added];
+      if (updated.length >= 2) {
+        setSelectedCompareId1(updated[updated.length - 2].id);
+        setSelectedCompareId2(updated[updated.length - 1].id);
+      } else if (updated.length === 1) {
+        setSelectedCompareId1(updated[0].id);
+      }
+      setLastRecordedNotice(
+        `Recorded ${added.length} triangle${added.length > 1 ? 's' : ''} from the canvas.`
+      );
+      return updated;
+    });
+  };
+
+  const handleDeleteRecorded = (id: string) => {
+    setRecordedTriangles((prev) => {
+      const next = prev.filter((t) => t.id !== id);
+      if (selectedCompareId1 === id) setSelectedCompareId1(next[0]?.id ?? null);
+      if (selectedCompareId2 === id) setSelectedCompareId2(next[1]?.id ?? null);
+      return next;
+    });
+  };
+
+  const handleClearAllRecorded = () => {
+    setRecordedTriangles([]);
+    setSelectedCompareId1(null);
+    setSelectedCompareId2(null);
+    setLastRecordedNotice(null);
+  };
+
+  const handleRenameRecorded = (id: string, name: string) => {
+    setRecordedTriangles((prev) => prev.map((t) => (t.id === id ? { ...t, name } : t)));
+  };
+
+  const handleLoadDemoPair = (pair: [RecordedTriangle, RecordedTriangle]) => {
+    setRecordedTriangles((prev) => [...prev, pair[0], pair[1]]);
+    setSelectedCompareId1(pair[0].id);
+    setSelectedCompareId2(pair[1].id);
+  };
+
+  const handleGoToFreeCanvas = (clearFirst = false) => {
+    if (clearFirst) {
+      handleClearCanvas();
+    }
+    setLastRecordedNotice(null);
+    setView('free');
   };
 
   // Cast a construction ray from the protractor centre along its active sight arm angle
@@ -398,10 +540,15 @@ export default function App() {
     { id: 'eraser', label: 'Erase', shortcut: 'E', icon: <Eraser className="w-4 h-4" /> },
   ];
 
-  const navItems: Array<{ id: WorkspaceView; label: string }> = [
+  const navItems: Array<{ id: WorkspaceView; label: string; badge?: number }> = [
     { id: 'guided', label: 'Guided Tasks' },
     { id: 'custom', label: 'Custom Constraints' },
     { id: 'free', label: 'Free Canvas' },
+    {
+      id: 'compare',
+      label: 'Compare & Match',
+      badge: recordedTriangles.length > 0 ? recordedTriangles.length : undefined,
+    },
     { id: 'reference', label: 'Reference' },
   ];
 
@@ -422,7 +569,7 @@ export default function App() {
           {/* Zone 2: Clean single-line text navigation links */}
           <nav
             aria-label="Workspace navigation"
-            className="hidden md:flex items-center gap-7 text-sm font-medium"
+            className="hidden md:flex items-center gap-6 text-sm font-medium"
           >
             {navItems.map((item) => {
               const active = view === item.id;
@@ -431,13 +578,24 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setView(item.id)}
-                  className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                  className={`inline-flex items-center gap-1.5 py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
                     active
                       ? 'text-slate-900 border-sky-700'
                       : 'text-slate-600 border-transparent hover:text-slate-900 hover:border-slate-300'
                   }`}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+                  {item.badge !== undefined && (
+                    <span
+                      className={`px-1.5 py-0.2 text-[11px] font-mono font-semibold rounded-full ${
+                        item.badge >= 2
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-sky-100 text-sky-800'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -463,19 +621,40 @@ export default function App() {
             key={item.id}
             type="button"
             onClick={() => setView(item.id)}
-            className={`text-xs font-medium whitespace-nowrap shrink-0 pb-0.5 border-b-2 ${
+            className={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap shrink-0 pb-0.5 border-b-2 ${
               view === item.id
                 ? 'text-slate-900 border-sky-700'
                 : 'text-slate-600 border-transparent'
             }`}
           >
-            {item.label}
+            <span>{item.label}</span>
+            {item.badge !== undefined && (
+              <span className="px-1.5 text-[10px] font-mono font-semibold rounded-full bg-sky-100 text-sky-800">
+                {item.badge}
+              </span>
+            )}
           </button>
         ))}
       </div>
 
       {/* Main Two-Zone Educational Sandbox Layout */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5">
+        {view === 'compare' ? (
+          <TriangleCompareWorkspace
+            recordedTriangles={recordedTriangles}
+            selectedId1={selectedCompareId1}
+            selectedId2={selectedCompareId2}
+            onSelectId1={setSelectedCompareId1}
+            onSelectId2={setSelectedCompareId2}
+            onDeleteRecorded={handleDeleteRecorded}
+            onClearAllRecorded={handleClearAllRecorded}
+            onRenameRecorded={handleRenameRecorded}
+            onLoadDemoPair={handleLoadDemoPair}
+            onGoToFreeCanvas={handleGoToFreeCanvas}
+            unrecordedCanvasTriangles={unrecordedCanvasTriangles}
+            onRecordCanvasTriangles={handleRecordCanvasTriangles}
+          />
+        ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Left / Dominant Zone (8 cols ~ 67%): Interactive Drafting Stage */}
           <section className="lg:col-span-8 space-y-3">
@@ -639,6 +818,84 @@ export default function App() {
               onEraseElement={handleEraseElement}
             />
 
+            {/* Record Triangle & Similarity Comparison Action Strip */}
+            {(detectedTriangles.length > 0 || recordedTriangles.length > 0) && (
+              <div className="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {detectedTriangles.length > 0 ? (
+                    detectedTriangles.map((tri) => {
+                      const [v0, v1, v2] = tri.vertices;
+                      const saved = isTriangleAlreadyRecorded(tri, recordedTriangles);
+                      return (
+                        <button
+                          key={`rec-bar-${tri.id}`}
+                          type="button"
+                          onClick={() => handleRecordTriangle(tri)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                            saved
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
+                              : 'bg-sky-700 text-white hover:bg-sky-800'
+                          }`}
+                        >
+                          {saved ? (
+                            <BookmarkCheck className="w-3.5 h-3.5" />
+                          ) : (
+                            <BookmarkPlus className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {saved
+                              ? `Recorded △${v0.label}${v1.label}${v2.label} ✓`
+                              : `Record △${v0.label}${v1.label}${v2.label}`}
+                          </span>
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <span className="text-xs text-slate-600">
+                      {lastRecordedNotice ??
+                        `${recordedTriangles.length} triangle${recordedTriangles.length > 1 ? 's' : ''} recorded.`}{' '}
+                      Draw another triangle to compare!
+                    </span>
+                  )}
+
+                  {lastRecordedNotice && detectedTriangles.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleClearCanvas();
+                        setLastRecordedNotice(null);
+                      }}
+                      className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors whitespace-nowrap"
+                    >
+                      Clear &amp; Draw Next
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-mono tabular-nums text-slate-500">
+                    {recordedTriangles.length} recorded
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setView('compare')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                      recordedTriangles.length >= 2
+                        ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    <span>
+                      {recordedTriangles.length >= 2
+                        ? 'Compare & Match Triangles'
+                        : 'Compare Lab'}
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Precision Instrument Controls Strip (for Chromebook trackpads, tablets, & exact keyboard/slider control) */}
             {(compass.visible || protractor.visible || ruler.visible) && (
               <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 space-y-3">
@@ -667,9 +924,9 @@ export default function App() {
 
                     <div className="flex flex-wrap items-center gap-2">
                       {snapshot.points.length > 0 && (
-                        <div className="flex items-center gap-1 text-xs text-slate-500">
+                        <div className="flex flex-wrap items-center gap-1 text-xs text-slate-500">
                           <span>Centre:</span>
-                          {snapshot.points.slice(0, 4).map((pt) => (
+                          {snapshot.points.slice(0, 8).map((pt) => (
                             <button
                               key={`c-snap-${pt.id}`}
                               type="button"
@@ -681,6 +938,15 @@ export default function App() {
                           ))}
                         </div>
                       )}
+                      <button
+                        type="button"
+                        onClick={handleQuickSweepFullCircle}
+                        title="Draw a full circle at the current compass centre and radius"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-sky-800 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-md transition-colors whitespace-nowrap"
+                      >
+                        <Circle className="w-3.5 h-3.5" />
+                        <span>Full Circle</span>
+                      </button>
                       <button
                         type="button"
                         onClick={handleQuickSweepCompassArc}
@@ -724,9 +990,9 @@ export default function App() {
 
                     <div className="flex flex-wrap items-center gap-2">
                       {snapshot.points.length > 0 && (
-                        <div className="flex items-center gap-1 text-xs text-slate-500">
+                        <div className="flex flex-wrap items-center gap-1 text-xs text-slate-500">
                           <span>Vertex:</span>
-                          {snapshot.points.slice(0, 4).map((pt) => (
+                          {snapshot.points.slice(0, 8).map((pt) => (
                             <button
                               key={`p-snap-${pt.id}`}
                               type="button"
@@ -774,11 +1040,11 @@ export default function App() {
                         Angle: {Math.round(radToDeg(-ruler.rotation))}° · Top edge snaps Segment tool in 0.1 cm increments
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {snapshot.points.length > 0 && (
-                        <div className="flex items-center gap-1 text-xs text-slate-500">
+                        <div className="flex flex-wrap items-center gap-1 text-xs text-slate-500">
                           <span>0 cm at:</span>
-                          {snapshot.points.slice(0, 4).map((pt) => (
+                          {snapshot.points.slice(0, 8).map((pt) => (
                             <button
                               key={`r-snap-${pt.id}`}
                               type="button"
@@ -806,7 +1072,7 @@ export default function App() {
 
             {/* Concise Usage Tip Line */}
             <p className="text-xs text-slate-500 px-1">
-              Tip: In <strong className="text-slate-700">Instruments</strong> mode, drag the compass needle pivot to any vertex, drag the grey double-arrow to adjust radius, or drag the blue pencil tip directly to sweep an arc. Switch to <strong className="text-slate-700">Segment</strong> to connect vertices and amber intersection crosshairs.
+              Tip: In <strong className="text-slate-700">Instruments</strong> mode, drag the compass needle pivot to any vertex, drag the grey double-arrow to adjust radius, or drag the blue pencil tip directly to sweep an arc. Close a triangle with <strong className="text-slate-700">Segment</strong>, then click <strong className="text-slate-700">Record</strong> to compare triangles for similarity or congruence!
             </p>
           </section>
 
@@ -825,6 +1091,10 @@ export default function App() {
               feasibility={feasibility}
               verification={verification}
               detectedTriangles={detectedTriangles}
+              recordedTriangles={recordedTriangles}
+              onRecordTriangle={handleRecordTriangle}
+              onDeleteRecorded={handleDeleteRecorded}
+              onOpenCompare={() => setView('compare')}
               showGhost={showGhost}
               onToggleGhost={() => setShowGhost((g) => !g)}
               onConfirmImpossible={() => setImpossibleDeclared(true)}
@@ -834,6 +1104,7 @@ export default function App() {
             />
           </div>
         </div>
+        )}
       </main>
 
       {/* Teacher LaTeX Export Modal */}

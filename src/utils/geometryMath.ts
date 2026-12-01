@@ -318,10 +318,11 @@ export function detectTriangles(snapshot: CanvasSnapshot): DetectedTriangle[] {
       if (!adj.get(ids[i])!.has(ids[j])) continue;
       for (let k = j + 1; k < ids.length; k++) {
         if (adj.get(ids[i])!.has(ids[k]) && adj.get(ids[j])!.has(ids[k])) {
-          const p0 = pointMap.get(ids[i]);
-          const p1 = pointMap.get(ids[j]);
-          const p2 = pointMap.get(ids[k]);
-          if (!p0 || !p1 || !p2) continue;
+          const rawPts = [pointMap.get(ids[i]), pointMap.get(ids[j]), pointMap.get(ids[k])];
+          if (!rawPts[0] || !rawPts[1] || !rawPts[2]) continue;
+          const [p0, p1, p2] = (rawPts as [DraftPoint, DraftPoint, DraftPoint]).sort((a, b) =>
+            a.label.localeCompare(b.label)
+          );
 
           const s0 = dist(p1, p2); // opposite p0
           const s1 = dist(p0, p2); // opposite p1

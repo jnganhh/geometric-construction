@@ -1,7 +1,10 @@
 import React from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Ban,
+  BookmarkCheck,
+  BookmarkPlus,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -10,17 +13,20 @@ import {
   EyeOff,
   Info,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import {
   ChallengeTask,
   ConstraintType,
   DetectedTriangle,
   FeasibilityResult,
+  RecordedTriangle,
   TriangleConstraint,
   VerificationResult,
   WorkspaceView,
 } from '../types/geometry';
 import { formatConstraintLatex, MPM2D_CHALLENGES } from '../data/challenges';
+import { isTriangleAlreadyRecorded } from '../utils/triangleCompare';
 import { MathText } from './MathText';
 
 interface ConstraintPanelProps {
@@ -33,6 +39,10 @@ interface ConstraintPanelProps {
   feasibility: FeasibilityResult;
   verification: VerificationResult;
   detectedTriangles: DetectedTriangle[];
+  recordedTriangles: RecordedTriangle[];
+  onRecordTriangle: (tri: DetectedTriangle) => void;
+  onDeleteRecorded: (id: string) => void;
+  onOpenCompare: () => void;
   showGhost: boolean;
   onToggleGhost: () => void;
   onConfirmImpossible: () => void;
@@ -51,6 +61,10 @@ export const ConstraintPanel: React.FC<ConstraintPanelProps> = ({
   feasibility,
   verification,
   detectedTriangles,
+  recordedTriangles,
+  onRecordTriangle,
+  onDeleteRecorded,
+  onOpenCompare,
   showGhost,
   onToggleGhost,
   onConfirmImpossible,
@@ -123,6 +137,29 @@ export const ConstraintPanel: React.FC<ConstraintPanelProps> = ({
               className="text-sm text-slate-900"
             />
           </section>
+
+          <section className="pt-4 space-y-1.5">
+            <h3 className="text-sm font-semibold text-slate-900">5. Similar &amp; Congruent Triangles</h3>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Two triangles are <strong className="text-slate-900">similar</strong> (<MathText math="\triangle ABC \sim \triangle DEF" />) when corresponding angles are equal and corresponding sides share a constant scale factor <MathText math="k" />:
+            </p>
+            <MathText
+              math="\frac{DE}{AB} = \frac{EF}{BC} = \frac{DF}{AC} = k"
+              block
+              className="text-sm text-slate-900 py-1"
+            />
+            <ul className="text-xs text-slate-600 space-y-1">
+              <li>
+                • <strong className="text-slate-800">Congruent (<MathText math="\cong" />):</strong> Special case of similarity with <MathText math="k = 1" /> (same shape and same size).
+              </li>
+              <li>
+                • <strong className="text-slate-800">Similarity Criteria:</strong> AA~, SAS~, or SSS~.
+              </li>
+              <li>
+                • <strong className="text-slate-800">Perimeter &amp; Area Scaling:</strong> Perimeter scales by <MathText math="k" />, while Area scales by <MathText math="k^2" />.
+              </li>
+            </ul>
+          </section>
         </div>
       </aside>
     );
@@ -135,7 +172,7 @@ export const ConstraintPanel: React.FC<ConstraintPanelProps> = ({
           <p className="text-xs text-slate-500">Open Exploration · Metric (SI)</p>
           <h2 className="text-lg font-semibold text-slate-900 mt-1">Free Drafting Canvas</h2>
           <p className="text-sm text-slate-600 mt-1 leading-relaxed">
-            Construct any triangle using the ruler, compass, and protractor. Closed triangles are measured and classified automatically.
+            Construct triangles with the compass, protractor, and ruler. Record two or more triangles to match them and inspect similarity, congruence, and scale factor <MathText math="k" />.
           </p>
         </div>
 
@@ -149,12 +186,13 @@ export const ConstraintPanel: React.FC<ConstraintPanelProps> = ({
 
           {detectedTriangles.length === 0 ? (
             <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-600">
-              No closed triangles yet. Draw three connected segments with the Segment tool to inspect side lengths, interior angles, perimeter, and area.
+              No closed triangles yet. Draw three connected segments with the Segment tool to inspect side lengths, interior angles, and record the triangle for comparison.
             </div>
           ) : (
             <div className="space-y-3">
               {detectedTriangles.map((tri) => {
                 const [v0, v1, v2] = tri.vertices;
+                const alreadySaved = isTriangleAlreadyRecorded(tri, recordedTriangles);
                 return (
                   <div
                     key={tri.id}
@@ -194,9 +232,96 @@ export const ConstraintPanel: React.FC<ConstraintPanelProps> = ({
                       <span>Perimeter: {tri.perimeter.toFixed(1)} cm</span>
                       <span>Area: {tri.area.toFixed(1)} cm²</span>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onRecordTriangle(tri)}
+                      className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors ${
+                        alreadySaved
+                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
+                          : 'bg-sky-700 text-white hover:bg-sky-800'
+                      }`}
+                    >
+                      {alreadySaved ? (
+                        <>
+                          <BookmarkCheck className="w-3.5 h-3.5" />
+                          <span>Recorded ✓ (Save Another Copy)</span>
+                        </>
+                      ) : (
+                        <>
+                          <BookmarkPlus className="w-3.5 h-3.5" />
+                          <span>
+                            Record △{v0.label}{v1.label}{v2.label}
+                          </span>
+                        </>
+                      )}
+                    </button>
                   </div>
                 );
               })}
+            </div>
+          )}
+        </div>
+
+        {/* Recorded Triangles Bank in Free Canvas */}
+        <div className="border-t border-slate-100 pt-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-900">Recorded Bank</h3>
+            <span className="text-xs font-mono tabular-nums text-slate-500">
+              {recordedTriangles.length} saved
+            </span>
+          </div>
+
+          {recordedTriangles.length === 0 ? (
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Recorded triangles appear here so you can clear the sheet, draw another triangle, and match them together.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {recordedTriangles.map((rec) => (
+                <div
+                  key={rec.id}
+                  className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-md flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-900 truncate">
+                      {rec.name}{' '}
+                      <span className="font-normal text-slate-500">
+                        (△{rec.vertexLabels.join('')})
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-slate-600">
+                      {rec.sides[2].toFixed(1)}, {rec.sides[0].toFixed(1)},{' '}
+                      {rec.sides[1].toFixed(1)} cm
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteRecorded(rec.id)}
+                    title="Delete recorded triangle"
+                    className="p-1 text-slate-400 hover:text-rose-600 rounded shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+
+              <button
+                type="button"
+                onClick={onOpenCompare}
+                className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
+                  recordedTriangles.length >= 2
+                    ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                }`}
+              >
+                <span>
+                  {recordedTriangles.length >= 2
+                    ? `Match & Compare (${recordedTriangles.length} Recorded)`
+                    : 'Open Compare & Match Lab'}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
         </div>
@@ -285,6 +410,51 @@ export const ConstraintPanel: React.FC<ConstraintPanelProps> = ({
             Confirm Triangle Is Impossible
           </button>
         )}
+
+        {detectedTriangles.length > 0 && (() => {
+          const targetTri =
+            detectedTriangles.find((t) => t.id === verification.matchedTriangleId) ??
+            detectedTriangles[0];
+          const [v0, v1, v2] = targetTri.vertices;
+          const alreadySaved = isTriangleAlreadyRecorded(targetTri, recordedTriangles);
+          return (
+            <div className="pt-2 border-t border-slate-200/80 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onRecordTriangle(targetTri)}
+                className={`flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                  alreadySaved
+                    ? 'bg-white text-emerald-800 border border-emerald-300 hover:bg-emerald-50'
+                    : 'bg-sky-700 text-white hover:bg-sky-800'
+                }`}
+              >
+                {alreadySaved ? (
+                  <>
+                    <BookmarkCheck className="w-3.5 h-3.5" />
+                    <span>Recorded ✓</span>
+                  </>
+                ) : (
+                  <>
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    <span>
+                      Record △{v0.label}{v1.label}{v2.label}
+                    </span>
+                  </>
+                )}
+              </button>
+              {recordedTriangles.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={onOpenCompare}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-900 bg-emerald-100 hover:bg-emerald-200 rounded-md transition-colors whitespace-nowrap"
+                >
+                  <span>Compare</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          );
+        })()}
       </div>
     );
   };

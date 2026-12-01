@@ -1,6 +1,6 @@
 export type ToolMode = 'select' | 'point' | 'segment' | 'ray' | 'eraser';
 
-export type WorkspaceView = 'guided' | 'custom' | 'free' | 'reference';
+export type WorkspaceView = 'guided' | 'custom' | 'free' | 'compare' | 'reference';
 
 export type ConstraintType = 'SSS' | 'SAS' | 'ASA' | 'SSA';
 
@@ -160,3 +160,70 @@ export interface VerificationResult {
   matchedTriangleId?: string;
   matchedSolutionIndex?: number;
 }
+
+export interface RecordedTriangle {
+  id: string;
+  name: string;
+  vertexLabels: [string, string, string];
+  /** Exact coordinates in cm as constructed on the drafting sheet */
+  vertices: [Point2D, Point2D, Point2D];
+  /** Lengths opposite vertices [0], [1], [2] respectively -> [d(1,2), d(0,2), d(0,1)] */
+  sides: [number, number, number];
+  /** Interior angles at vertices [0], [1], [2] in degrees */
+  angles: [number, number, number];
+  perimeter: number;
+  area: number;
+  sideClass: 'Equilateral' | 'Isosceles' | 'Scalene';
+  angleClass: 'Acute' | 'Right' | 'Obtuse';
+  recordedAt: number;
+}
+
+export type SimilarityStatus = 'congruent' | 'similar' | 'not_similar';
+
+export interface CorrespondingVertexPair {
+  index1: number;
+  index2: number;
+  label1: string;
+  label2: string;
+  angle1: number;
+  angle2: number;
+  angleDiff: number;
+  angleMatches: boolean;
+}
+
+export interface CorrespondingSidePair {
+  sideLabel1: string;
+  sideLabel2: string;
+  endpoints1: [number, number];
+  endpoints2: [number, number];
+  length1: number;
+  length2: number;
+  ratio: number;
+  scaledResidualCm: number;
+  congruentDiffCm: number;
+  ratioMatches: boolean;
+  congruentMatches: boolean;
+}
+
+export interface TriangleComparisonResult {
+  status: SimilarityStatus;
+  /** Maps T1 vertex i -> T2 vertex vertexMapping[i] */
+  vertexMapping: [number, number, number];
+  /** Best-fit scale factor k from Triangle 1 -> Triangle 2 */
+  scaleFactor: number;
+  /** Simple rational string like "3/2" or "2" when k is close to a clean fraction */
+  niceFraction: string | null;
+  /** True when aligning Triangle 2 onto Triangle 1 requires a mirror flip (reflection) */
+  requiresReflection: boolean;
+  vertexPairs: [CorrespondingVertexPair, CorrespondingVertexPair, CorrespondingVertexPair];
+  sidePairs: [CorrespondingSidePair, CorrespondingSidePair, CorrespondingSidePair];
+  maxAngleDiff: number;
+  maxRatioDeviation: number;
+  perimeterRatio: number;
+  areaRatio: number;
+  statementLatex: string;
+  criterionLabel: string;
+  headline: string;
+  explanation: string;
+}
+
