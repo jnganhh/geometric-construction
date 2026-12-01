@@ -114,6 +114,7 @@ export const ProtractorInstrument: React.FC<ProtractorInstrumentProps> = ({
     <g
       transform={`translate(${cx}, ${cy}) rotate(${degRot})`}
       style={{ pointerEvents: interactive ? 'auto' : 'none' }}
+      opacity={interactive ? 1 : 0.48}
     >
       {/* Translucent semicircular protractor body with inner cutout window */}
       <path
@@ -132,7 +133,15 @@ export const ProtractorInstrument: React.FC<ProtractorInstrumentProps> = ({
         stroke="#334155"
         strokeWidth={1.3}
         className={interactive ? 'cursor-grab active:cursor-grabbing' : ''}
-        onPointerDown={interactive ? onStartDragMove : undefined}
+        onPointerDown={
+          interactive
+            ? (e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onStartDragMove(e);
+              }
+            : undefined
+        }
       />
 
       {/* Precision 0°-180° baseline & 90° vertical hairline */}
@@ -172,12 +181,13 @@ export const ProtractorInstrument: React.FC<ProtractorInstrumentProps> = ({
           className="cursor-pointer"
           onPointerDown={(e) => {
             e.stopPropagation();
+            e.preventDefault();
             onStartDragSight(e);
           }}
         >
-          <circle cx={0} cy={0} r={18} fill="transparent" />
-          <circle cx={0} cy={0} r={10} fill="#0369a1" stroke="#ffffff" strokeWidth={2} />
-          <circle cx={0} cy={0} r={2.5} fill="#ffffff" />
+          <circle cx={0} cy={0} r={24} fill="transparent" />
+          <circle cx={0} cy={0} r={10.5} fill="#0369a1" stroke="#ffffff" strokeWidth={2} />
+          <circle cx={0} cy={0} r={2.6} fill="#ffffff" />
           <title>Drag along protractor rim to set exact angle</title>
         </g>
       )}
@@ -252,12 +262,13 @@ export const ProtractorInstrument: React.FC<ProtractorInstrumentProps> = ({
           interactive
             ? (e) => {
                 e.stopPropagation();
+                e.preventDefault();
                 onStartDragMove(e);
               }
             : undefined
         }
       >
-        <circle cx={0} cy={0} r={14} fill="transparent" />
+        <circle cx={0} cy={0} r={20} fill="transparent" />
         <circle cx={0} cy={0} r={5.5} fill="#ffffff" stroke="#0f172a" strokeWidth={1.6} />
         <line x1={-8} y1={0} x2={8} y2={0} stroke="#0f172a" strokeWidth={1.1} />
         <line x1={0} y1={-8} x2={0} y2={8} stroke="#0f172a" strokeWidth={1.1} />
@@ -270,9 +281,11 @@ export const ProtractorInstrument: React.FC<ProtractorInstrumentProps> = ({
           className="cursor-ew-resize"
           onPointerDown={(e) => {
             e.stopPropagation();
+            e.preventDefault();
             onStartDragRotate(e);
           }}
         >
+          <circle cx={0} cy={0} r={22} fill="transparent" />
           <circle cx={0} cy={0} r={12} fill="#ffffff" stroke="#0369a1" strokeWidth={1.6} />
           <path
             d="M -4 -1.5 A 4.5 4.5 0 1 1 1.5 4 M -4 -1.5 L -1.5 -4 M -4 -1.5 L -5.5 1.5"

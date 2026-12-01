@@ -44,11 +44,22 @@ export const CompassInstrument: React.FC<CompassInstrumentProps> = ({
   const crownY = midY + ny * legHeight;
 
   // Radius handle sits along the crossbar halfway down the pencil leg
-  const radiusHandleX = cx + Math.cos(compass.angle) * Math.max(36, rPx * 0.62);
-  const radiusHandleY = cy + Math.sin(compass.angle) * Math.max(36, rPx * 0.62);
+  const radiusHandleX = cx + Math.cos(compass.angle) * Math.max(38, rPx * 0.62);
+  const radiusHandleY = cy + Math.sin(compass.angle) * Math.max(38, rPx * 0.62);
+
+  const handleMoveDown = interactive
+    ? (e: React.PointerEvent) => {
+        e.stopPropagation();
+        e.preventDefault();
+        onStartDragPivot(e);
+      }
+    : undefined;
 
   return (
-    <g style={{ pointerEvents: interactive ? 'auto' : 'none' }}>
+    <g
+      style={{ pointerEvents: interactive ? 'auto' : 'none' }}
+      opacity={interactive ? 1 : 0.48}
+    >
       {/* Faint preview circle indicating current compass radius */}
       <circle
         cx={cx}
@@ -75,72 +86,96 @@ export const CompassInstrument: React.FC<CompassInstrumentProps> = ({
         className="pointer-events-none"
       />
 
-      {/* Compass Needle Leg (Left / Pivot Leg) */}
-      <line
-        x1={crownX}
-        y1={crownY}
-        x2={cx}
-        y2={cy}
-        stroke="#334155"
-        strokeWidth={6}
-        strokeLinecap="round"
-        className="pointer-events-none"
-      />
-      <line
-        x1={crownX}
-        y1={crownY}
-        x2={cx}
-        y2={cy}
-        stroke="#94a3b8"
-        strokeWidth={2}
-        strokeLinecap="round"
-        className="pointer-events-none"
-      />
+      {/* Draggable Compass Body (Needle Leg, Crossbar & Hinged Crown Grip) */}
+      <g
+        className={interactive ? 'cursor-grab active:cursor-grabbing' : ''}
+        onPointerDown={handleMoveDown}
+      >
+        {/* Invisible wide hit areas along legs and crown so the compass is effortless to grab */}
+        {interactive && (
+          <>
+            <line
+              x1={crownX}
+              y1={crownY}
+              x2={cx}
+              y2={cy}
+              stroke="transparent"
+              strokeWidth={24}
+              strokeLinecap="round"
+            />
+            <line
+              x1={crownX}
+              y1={crownY}
+              x2={tipX}
+              y2={tipY}
+              stroke="transparent"
+              strokeWidth={20}
+              strokeLinecap="round"
+            />
+            <circle cx={crownX} cy={crownY} r={26} fill="transparent" />
+            <circle cx={crownX + nx * 16} cy={crownY + ny * 16} r={20} fill="transparent" />
+          </>
+        )}
 
-      {/* Compass Pencil Leg (Right / Drawing Leg) */}
-      <line
-        x1={crownX}
-        y1={crownY}
-        x2={tipX}
-        y2={tipY}
-        stroke="#1e293b"
-        strokeWidth={6}
-        strokeLinecap="round"
-        className="pointer-events-none"
-      />
-      <line
-        x1={crownX}
-        y1={crownY}
-        x2={tipX}
-        y2={tipY}
-        stroke="#0284c7"
-        strokeWidth={2.2}
-        strokeLinecap="round"
-        className="pointer-events-none"
-      />
+        {/* Compass Needle Leg (Left / Pivot Leg) */}
+        <line
+          x1={crownX}
+          y1={crownY}
+          x2={cx}
+          y2={cy}
+          stroke="#334155"
+          strokeWidth={6}
+          strokeLinecap="round"
+        />
+        <line
+          x1={crownX}
+          y1={crownY}
+          x2={cx}
+          y2={cy}
+          stroke="#94a3b8"
+          strokeWidth={2}
+          strokeLinecap="round"
+        />
 
-      {/* Adjusting wheel bar connecting legs */}
-      <line
-        x1={(crownX + cx) / 2}
-        y1={(crownY + cy) / 2}
-        x2={(crownX + tipX) / 2}
-        y2={(crownY + tipY) / 2}
-        stroke="#64748b"
-        strokeWidth={3}
-        className="pointer-events-none"
-      />
-      <circle
-        cx={(crownX + midX) / 2}
-        cy={(crownY + midY) / 2}
-        r={5}
-        fill="#cbd5e1"
-        stroke="#334155"
-        strokeWidth={1.3}
-        className="pointer-events-none"
-      />
+        {/* Compass Pencil Leg (Right / Drawing Leg) */}
+        <line
+          x1={crownX}
+          y1={crownY}
+          x2={tipX}
+          y2={tipY}
+          stroke="#1e293b"
+          strokeWidth={6}
+          strokeLinecap="round"
+        />
+        <line
+          x1={crownX}
+          y1={crownY}
+          x2={tipX}
+          y2={tipY}
+          stroke="#0284c7"
+          strokeWidth={2.2}
+          strokeLinecap="round"
+        />
 
-      {/* Hinged Crown Grip at top */}
-      <g className="pointer-events-none">
+        {/* Adjusting wheel bar connecting legs */}
+        <line
+          x1={(crownX + cx) / 2}
+          y1={(crownY + cy) / 2}
+          x2={(crownX + tipX) / 2}
+          y2={(crownY + tipY) / 2}
+          stroke="#64748b"
+          strokeWidth={3}
+        />
+        <circle
+          cx={(crownX + midX) / 2}
+          cy={(crownY + midY) / 2}
+          r={5}
+          fill="#cbd5e1"
+          stroke="#334155"
+          strokeWidth={1.3}
+        />
+
+        {/* Hinged Crown Grip at top */}
         <line
           x1={crownX}
           y1={crownY}
@@ -150,12 +185,16 @@ export const CompassInstrument: React.FC<CompassInstrumentProps> = ({
           strokeWidth={5.5}
           strokeLinecap="round"
         />
-        <circle cx={crownX} cy={crownY} r={8.5} fill="#0f172a" stroke="#e2e8f0" strokeWidth={2} />
-        <circle cx={crownX} cy={crownY} r={3} fill="#38bdf8" />
+        <circle cx={crownX} cy={crownY} r={9} fill="#0f172a" stroke="#e2e8f0" strokeWidth={2} />
+        <circle cx={crownX} cy={crownY} r={3.2} fill="#38bdf8" />
+        <title>Drag compass crown, legs, or needle pivot to move compass</title>
       </g>
 
-      {/* Live Radius Label Pill-free Crisp Readout */}
-      <g transform={`translate(${(cx + tipX) / 2}, ${(cy + tipY) / 2 - 14})`} className="pointer-events-none">
+      {/* Live Radius Label Crisp Readout */}
+      <g
+        transform={`translate(${(cx + tipX) / 2}, ${(cy + tipY) / 2 - 14})`}
+        className="pointer-events-none"
+      >
         <rect
           x={-36}
           y={-11}
@@ -184,38 +223,32 @@ export const CompassInstrument: React.FC<CompassInstrumentProps> = ({
       <g
         transform={`translate(${cx}, ${cy})`}
         className={interactive ? 'cursor-grab active:cursor-grabbing' : ''}
-        onPointerDown={
-          interactive
-            ? (e) => {
-                e.stopPropagation();
-                onStartDragPivot(e);
-              }
-            : undefined
-        }
+        onPointerDown={handleMoveDown}
       >
-        <circle cx={0} cy={0} r={16} fill="transparent" />
-        <circle cx={0} cy={0} r={7} fill="#ffffff" stroke="#0f172a" strokeWidth={2} />
-        <circle cx={0} cy={0} r={2.2} fill="#0f172a" />
+        <circle cx={0} cy={0} r={22} fill="transparent" />
+        <circle cx={0} cy={0} r={7.5} fill="#ffffff" stroke="#0f172a" strokeWidth={2} />
+        <circle cx={0} cy={0} r={2.4} fill="#0f172a" />
         <title>Drag needle pivot to position compass (snaps to vertices)</title>
       </g>
 
-      {/* HANDLE 2: Radius Width Adjuster (drag radially to set cm opening) */}
+      {/* HANDLE 2: Radius Width Adjuster (drag radially to set cm opening smoothly) */}
       {interactive && (
         <g
           transform={`translate(${radiusHandleX}, ${radiusHandleY})`}
           className="cursor-ew-resize"
           onPointerDown={(e) => {
             e.stopPropagation();
+            e.preventDefault();
             onStartDragRadius(e);
           }}
         >
-          <circle cx={0} cy={0} r={14} fill="transparent" />
-          <circle cx={0} cy={0} r={9} fill="#ffffff" stroke="#475569" strokeWidth={1.6} />
+          <circle cx={0} cy={0} r={20} fill="transparent" />
+          <circle cx={0} cy={0} r={10} fill="#ffffff" stroke="#475569" strokeWidth={1.8} />
           <path
-            d="M -4 0 L 4 0 M -2 -2.5 L -4.5 0 L -2 2.5 M 2 -2.5 L 4.5 0 L 2 2.5"
+            d="M -4.5 0 L 4.5 0 M -2 -2.8 L -5 0 L -2 2.8 M 2 -2.8 L 5 0 L 2 2.8"
             fill="none"
             stroke="#0f172a"
-            strokeWidth={1.4}
+            strokeWidth={1.5}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -231,21 +264,22 @@ export const CompassInstrument: React.FC<CompassInstrumentProps> = ({
           interactive
             ? (e) => {
                 e.stopPropagation();
+                e.preventDefault();
                 onStartSweepArc(e);
               }
             : undefined
         }
       >
-        <circle cx={0} cy={0} r={18} fill="transparent" />
+        <circle cx={0} cy={0} r={24} fill="transparent" />
         <circle
           cx={0}
           cy={0}
-          r={10}
+          r={11}
           fill={isSweeping ? '#0369a1' : '#0284c7'}
           stroke="#ffffff"
-          strokeWidth={2}
+          strokeWidth={2.2}
         />
-        <circle cx={0} cy={0} r={2.6} fill="#ffffff" />
+        <circle cx={0} cy={0} r={2.8} fill="#ffffff" />
         <title>Drag pencil tip to sweep a compass arc</title>
       </g>
     </g>

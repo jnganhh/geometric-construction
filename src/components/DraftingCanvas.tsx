@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CanvasSnapshot,
   CompassState,
@@ -48,12 +48,15 @@ interface DraftingCanvasProps {
   onAddArc: (arc: Omit<DraftArc, 'id'>) => void;
   onCastProtractorRay: () => void;
   onEraseElement: (kind: 'point' | 'segment' | 'ray' | 'arc', id: string) => void;
+  onSwitchToInstruments?: () => void;
+  instrumentOrder?: Array<'ruler' | 'protractor' | 'compass'>;
+  onActivateInstrument?: (inst: 'ruler' | 'protractor' | 'compass') => void;
 }
 
 type DragAction =
   | null
-  | { kind: 'compass-pivot' }
-  | { kind: 'compass-radius' }
+  | { kind: 'compass-pivot'; offsetX: number; offsetY: number }
+  | { kind: 'compass-radius'; startRadius: number; startDist: number }
   | {
       kind: 'compass-sweep';
       startAngle: number;
@@ -62,10 +65,10 @@ type DragAction =
       lastAngle: number;
     }
   | { kind: 'protractor-move'; offsetX: number; offsetY: number }
-  | { kind: 'protractor-rotate' }
+  | { kind: 'protractor-rotate'; angleOffset: number }
   | { kind: 'protractor-sight' }
   | { kind: 'ruler-move'; offsetX: number; offsetY: number }
-  | { kind: 'ruler-rotate' }
+  | { kind: 'ruler-rotate'; angleOffset: number }
   | { kind: 'draw-segment'; startSnap: SnapCandidate; currentSnap: SnapCandidate; dragged: boolean }
   | { kind: 'draw-ray'; startSnap: SnapCandidate; currentPoint: Point2D; dragged: boolean };
 
@@ -90,8 +93,12 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
   onAddArc,
   onCastProtractorRay,
   onEraseElement,
+  onSwitchToInstruments,
+  instrumentOrder = ['ruler', 'protractor', 'compass'],
+  onActivateInstrument,
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
   const [drag, setDrag] = useState<DragAction>(null);
   const [hoverSnap, setHoverSnap] = useState<SnapCandidate | null>(null);
   const [pendingStart, setPendingStart] = useState<SnapCandidate | null>(null);
@@ -100,8 +107,18 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
   const intersections = useMemo(() => computeAllIntersections(snapshot), [snapshot]);
   const pointMap = useMemo(() => new Map(snapshot.points.map((p) => [p.id, p])), [snapshot.points]);
 
-  // Convert client pointer coords to centimetres inside 20 x 13 cm world
-  const getWorldPoint = (e: React.PointerEvent | PointerEvent): Point2D => {
+  // Clear pending click-start when switching tools or clearing canvas
+  useEffect(() => {
+    setPendingStart(null);
+  }, [tool, snapshot.points.length === 0]);
+
+  const clampWorldPoint = (pt: Point2D, margin = 0.25): Point2D => ({
+    x: Math.max(margin, Math.min(WORLD_WIDTH_CM - margin, pt.x)),
+    y: Math.max(margin, Math.min(WORLD_HEIGHT_CM - margin, pt.y)),
+  });
+
+  // Convert client pointer coords to unclamped centimetres in the 20 x 13 cm world
+  const getWorldPointUnclamped = (e: React.PointerEvent | PointerEvent): Point2D => {
     const svg = svgRef.current;
     if (!svg) return { x: 10, y: 6.5 };
     const pt = svg.createSVGPoint();
@@ -111,12 +128,15 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
     if (!ctm) return { x: 10, y: 6.5 };
     const local = pt.matrixTransform(ctm.inverse());
     return {
-      x: Math.max(0.2, Math.min(WORLD_WIDTH_CM - 0.2, local.x / PX_PER_CM)),
-      y: Math.max(0.2, Math.min(WORLD_HEIGHT_CM - 0.2, local.y / PX_PER_CM)),
+      x: local.x / PX_PER_CM,
+      y: local.y / PX_PER_CM,
     };
   };
 
-  // Magnetic snapping engine
+  const getWorldPoint = (e: React.PointerEvent | PointerEvent): Point2D =>
+    clampWorldPoint(getWorldPointUnclamped(e), 0.2);
+
+  // Magnetic snapping engine for drawing tools (Point, Segment, Ray)
   const resolveSnap = (raw: Point2D, allowRuler = true): SnapCandidate => {
     // 1. Existing vertices (highest priority)
     let bestPt: DraftPoint | null = null;
@@ -173,6 +193,60 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
     return { point: raw, kind: 'grid' };
   };
 
+  // Smooth magnetic snapping for dragging virtual instruments:
+  // moves continuously 1:1 with the pointer, and gently locks onto vertices, intersections, or close 0.5 cm grid lines.
+  const resolveInstrumentSnap = (rawTarget: Point2D): SnapCandidate => {
+    const clamped = clampWorldPoint(rawTarget, 0.35);
+
+    // 1. Existing vertices
+    let bestPt: DraftPoint | null = null;
+    let bestPtDist = 0.36;
+    for (const p of snapshot.points) {
+      const d = dist(clamped, p);
+      if (d < bestPtDist) {
+        bestPtDist = d;
+        bestPt = p;
+      }
+    }
+    if (bestPt) {
+      return {
+        point: { x: bestPt.x, y: bestPt.y },
+        kind: 'point',
+        pointId: bestPt.id,
+        label: bestPt.label,
+      };
+    }
+
+    // 2. Exact arc/ray/segment intersections
+    let bestInt: Point2D | null = null;
+    let bestIntDist = 0.36;
+    for (const inter of intersections) {
+      const d = dist(clamped, inter);
+      if (d < bestIntDist) {
+        bestIntDist = d;
+        bestInt = inter;
+      }
+    }
+    if (bestInt) {
+      return {
+        point: bestInt,
+        kind: 'intersection',
+        label: 'Intersection',
+      };
+    }
+
+    // 3. Soft magnetic lock to 0.5 cm grid intersections only when very close (< 0.10 cm)
+    if (snapGrid) {
+      const gx = Math.round(clamped.x * 2) / 2;
+      const gy = Math.round(clamped.y * 2) / 2;
+      if (Math.hypot(clamped.x - gx, clamped.y - gy) <= 0.1) {
+        return { point: { x: gx, y: gy }, kind: 'grid' };
+      }
+    }
+
+    return { point: clamped, kind: 'grid' };
+  };
+
   const handleSvgPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return;
     const raw = getWorldPoint(e);
@@ -192,7 +266,7 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
         }
         return;
       }
-      svgRef.current?.setPointerCapture(e.pointerId);
+      capturePointer(e);
       setDrag({
         kind: 'draw-segment',
         startSnap: snapped,
@@ -214,7 +288,7 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
         }
         return;
       }
-      svgRef.current?.setPointerCapture(e.pointerId);
+      capturePointer(e);
       setDrag({
         kind: 'draw-ray',
         startSnap: snapped,
@@ -225,8 +299,15 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
   };
 
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const raw = getWorldPoint(e);
+    const rawUnclamped = getWorldPointUnclamped(e);
+    const raw = clampWorldPoint(rawUnclamped, 0.2);
     setCursorWorld(raw);
+
+    // Safety guard: if mouse button was released outside window, cleanly end active drag
+    if (drag && e.pointerType === 'mouse' && e.buttons === 0) {
+      handleSvgPointerUp();
+      return;
+    }
 
     if (!drag) {
       if (tool === 'point' || tool === 'segment' || tool === 'ray') {
@@ -238,22 +319,26 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
     }
 
     if (drag.kind === 'compass-pivot') {
-      const snapped = resolveSnap(raw, false);
+      const target: Point2D = {
+        x: rawUnclamped.x - drag.offsetX,
+        y: rawUnclamped.y - drag.offsetY,
+      };
+      const snapped = resolveInstrumentSnap(target);
       onChangeCompass({ ...compass, center: snapped.point });
       setHoverSnap(snapped.kind === 'point' || snapped.kind === 'intersection' ? snapped : null);
       return;
     }
 
     if (drag.kind === 'compass-radius') {
-      const r = dist(compass.center, raw);
-      const clamped = Math.max(1.0, Math.min(12.0, Math.round(r * 10) / 10));
-      const ang = Math.atan2(raw.y - compass.center.y, raw.x - compass.center.x);
-      onChangeCompass({ ...compass, radius: clamped, angle: ang });
+      const curDist = dist(compass.center, rawUnclamped);
+      const nextRadius = drag.startRadius + (curDist - drag.startDist);
+      const clamped = Math.max(1.0, Math.min(12.0, Math.round(nextRadius * 10) / 10));
+      onChangeCompass({ ...compass, radius: clamped });
       return;
     }
 
     if (drag.kind === 'compass-sweep') {
-      const ang = Math.atan2(raw.y - compass.center.y, raw.x - compass.center.x);
+      const ang = Math.atan2(rawUnclamped.y - compass.center.y, rawUnclamped.x - compass.center.x);
       let delta = ang - drag.lastAngle;
       if (delta > Math.PI) delta -= 2 * Math.PI;
       if (delta < -Math.PI) delta += 2 * Math.PI;
@@ -269,19 +354,25 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
     }
 
     if (drag.kind === 'protractor-move') {
-      const target: Point2D = { x: raw.x - drag.offsetX, y: raw.y - drag.offsetY };
-      const snapped = resolveSnap(target, false);
+      const target: Point2D = {
+        x: rawUnclamped.x - drag.offsetX,
+        y: rawUnclamped.y - drag.offsetY,
+      };
+      const snapped = resolveInstrumentSnap(target);
       onChangeProtractor({ ...protractor, center: snapped.point });
       setHoverSnap(snapped.kind === 'point' || snapped.kind === 'intersection' ? snapped : null);
       return;
     }
 
     if (drag.kind === 'protractor-rotate') {
-      let ang = Math.atan2(raw.y - protractor.center.y, raw.x - protractor.center.x);
-      // Snap to nearest 5° when close, or align with any segment leaving protractor.center
+      const rawAng = Math.atan2(
+        rawUnclamped.y - protractor.center.y,
+        rawUnclamped.x - protractor.center.x
+      );
+      let ang = rawAng - drag.angleOffset;
       const deg = radToDeg(ang);
       const nearest5 = Math.round(deg / 5) * 5;
-      if (Math.abs(deg - nearest5) < 2.2) {
+      if (Math.abs(deg - nearest5) < 1.8) {
         ang = degToRad(nearest5);
       }
       onChangeProtractor({ ...protractor, rotation: ang });
@@ -289,14 +380,12 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
     }
 
     if (drag.kind === 'protractor-sight') {
-      const dx = raw.x - protractor.center.x;
-      const dy = raw.y - protractor.center.y;
-      // Rotate into protractor local frame
+      const dx = rawUnclamped.x - protractor.center.x;
+      const dy = rawUnclamped.y - protractor.center.y;
       const cos = Math.cos(-protractor.rotation);
       const sin = Math.sin(-protractor.rotation);
       const lx = dx * cos - dy * sin;
       const ly = dx * sin + dy * cos;
-      // Upward semicircle corresponds to ly <= 0; angle 0 at +lx, 180 at -lx
       let deg = radToDeg(Math.atan2(-ly, lx));
       if (deg < -90) deg = 180;
       else if (deg < 0) deg = 0;
@@ -306,18 +395,25 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
     }
 
     if (drag.kind === 'ruler-move') {
-      const target: Point2D = { x: raw.x - drag.offsetX, y: raw.y - drag.offsetY };
-      const snapped = resolveSnap(target, false);
+      const target: Point2D = {
+        x: rawUnclamped.x - drag.offsetX,
+        y: rawUnclamped.y - drag.offsetY,
+      };
+      const snapped = resolveInstrumentSnap(target);
       onChangeRuler({ ...ruler, origin: snapped.point });
       setHoverSnap(snapped.kind === 'point' || snapped.kind === 'intersection' ? snapped : null);
       return;
     }
 
     if (drag.kind === 'ruler-rotate') {
-      let ang = Math.atan2(raw.y - ruler.origin.y, raw.x - ruler.origin.x);
+      const rawAng = Math.atan2(
+        rawUnclamped.y - ruler.origin.y,
+        rawUnclamped.x - ruler.origin.x
+      );
+      let ang = rawAng - drag.angleOffset;
       const deg = radToDeg(ang);
       const nearest5 = Math.round(deg / 5) * 5;
-      if (Math.abs(deg - nearest5) < 2.2) {
+      if (Math.abs(deg - nearest5) < 1.8) {
         ang = degToRad(nearest5);
       }
       onChangeRuler({ ...ruler, rotation: ang });
@@ -349,6 +445,17 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
   };
 
   const handleSvgPointerUp = () => {
+    if (activePointerIdRef.current !== null) {
+      try {
+        if (svgRef.current?.hasPointerCapture(activePointerIdRef.current)) {
+          svgRef.current.releasePointerCapture(activePointerIdRef.current);
+        }
+      } catch {
+        // ignore release errors
+      }
+      activePointerIdRef.current = null;
+    }
+
     if (!drag) return;
 
     if (drag.kind === 'compass-sweep') {
@@ -390,12 +497,18 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
       }
     }
 
+    setHoverSnap(null);
     setDrag(null);
   };
 
   // Start drag helpers for instruments
   const capturePointer = (e: React.PointerEvent) => {
-    svgRef.current?.setPointerCapture(e.pointerId);
+    activePointerIdRef.current = e.pointerId;
+    try {
+      svgRef.current?.setPointerCapture(e.pointerId);
+    } catch {
+      // fallback if synthetic or unsupported event
+    }
   };
 
   // Build active sweep preview arc
@@ -498,9 +611,12 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
         onPointerDown={handleSvgPointerDown}
         onPointerMove={handleSvgPointerMove}
         onPointerUp={handleSvgPointerUp}
+        onPointerCancel={handleSvgPointerUp}
         onPointerLeave={() => {
-          setHoverSnap(null);
-          setCursorWorld(null);
+          if (!drag) {
+            setHoverSnap(null);
+            setCursorWorld(null);
+          }
         }}
       >
         {/* Crisp Drafting Sheet Background */}
@@ -958,72 +1074,131 @@ export const DraftingCanvas: React.FC<DraftingCanvasProps> = ({
           </g>
         )}
 
-        {/* Virtual Instruments Layer (Ruler -> Protractor -> Compass) */}
-        <RulerInstrument
-          ruler={ruler}
-          interactive={instrumentsInteractive}
-          onStartDragMove={(e) => {
-            capturePointer(e);
-            const raw = getWorldPoint(e);
-            setDrag({
-              kind: 'ruler-move',
-              offsetX: raw.x - ruler.origin.x,
-              offsetY: raw.y - ruler.origin.y,
-            });
-          }}
-          onStartDragRotate={(e) => {
-            capturePointer(e);
-            setDrag({ kind: 'ruler-rotate' });
-          }}
-        />
+        {/* Virtual Instruments Layer (Dynamic Z-Order: most recently active instrument renders on top) */}
+        {instrumentOrder.map((inst) => {
+          if (inst === 'ruler') {
+            return (
+              <RulerInstrument
+                key="inst-ruler"
+                ruler={ruler}
+                interactive={instrumentsInteractive}
+                onStartDragMove={(e) => {
+                  onActivateInstrument?.('ruler');
+                  capturePointer(e);
+                  const raw = getWorldPointUnclamped(e);
+                  setDrag({
+                    kind: 'ruler-move',
+                    offsetX: raw.x - ruler.origin.x,
+                    offsetY: raw.y - ruler.origin.y,
+                  });
+                }}
+                onStartDragRotate={(e) => {
+                  onActivateInstrument?.('ruler');
+                  capturePointer(e);
+                  const raw = getWorldPointUnclamped(e);
+                  const startAng = Math.atan2(raw.y - ruler.origin.y, raw.x - ruler.origin.x);
+                  setDrag({
+                    kind: 'ruler-rotate',
+                    angleOffset: startAng - ruler.rotation,
+                  });
+                }}
+              />
+            );
+          }
 
-        <ProtractorInstrument
-          protractor={protractor}
-          interactive={instrumentsInteractive}
-          onStartDragMove={(e) => {
-            capturePointer(e);
-            const raw = getWorldPoint(e);
-            setDrag({
-              kind: 'protractor-move',
-              offsetX: raw.x - protractor.center.x,
-              offsetY: raw.y - protractor.center.y,
-            });
-          }}
-          onStartDragRotate={(e) => {
-            capturePointer(e);
-            setDrag({ kind: 'protractor-rotate' });
-          }}
-          onStartDragSight={(e) => {
-            capturePointer(e);
-            setDrag({ kind: 'protractor-sight' });
-          }}
-          onCastRay={onCastProtractorRay}
-        />
+          if (inst === 'protractor') {
+            return (
+              <ProtractorInstrument
+                key="inst-protractor"
+                protractor={protractor}
+                interactive={instrumentsInteractive}
+                onStartDragMove={(e) => {
+                  onActivateInstrument?.('protractor');
+                  capturePointer(e);
+                  const raw = getWorldPointUnclamped(e);
+                  setDrag({
+                    kind: 'protractor-move',
+                    offsetX: raw.x - protractor.center.x,
+                    offsetY: raw.y - protractor.center.y,
+                  });
+                }}
+                onStartDragRotate={(e) => {
+                  onActivateInstrument?.('protractor');
+                  capturePointer(e);
+                  const raw = getWorldPointUnclamped(e);
+                  const startAng = Math.atan2(
+                    raw.y - protractor.center.y,
+                    raw.x - protractor.center.x
+                  );
+                  setDrag({
+                    kind: 'protractor-rotate',
+                    angleOffset: startAng - protractor.rotation,
+                  });
+                }}
+                onStartDragSight={(e) => {
+                  onActivateInstrument?.('protractor');
+                  capturePointer(e);
+                  setDrag({ kind: 'protractor-sight' });
+                }}
+                onCastRay={onCastProtractorRay}
+              />
+            );
+          }
 
-        <CompassInstrument
-          compass={compass}
-          interactive={instrumentsInteractive}
-          isSweeping={drag?.kind === 'compass-sweep'}
-          onStartDragPivot={(e) => {
-            capturePointer(e);
-            setDrag({ kind: 'compass-pivot' });
-          }}
-          onStartDragRadius={(e) => {
-            capturePointer(e);
-            setDrag({ kind: 'compass-radius' });
-          }}
-          onStartSweepArc={(e) => {
-            capturePointer(e);
-            setDrag({
-              kind: 'compass-sweep',
-              startAngle: compass.angle,
-              currentAngle: compass.angle,
-              accumulatedDelta: 0,
-              lastAngle: compass.angle,
-            });
-          }}
-        />
+          return (
+            <CompassInstrument
+              key="inst-compass"
+              compass={compass}
+              interactive={instrumentsInteractive}
+              isSweeping={drag?.kind === 'compass-sweep'}
+              onStartDragPivot={(e) => {
+                onActivateInstrument?.('compass');
+                capturePointer(e);
+                const raw = getWorldPointUnclamped(e);
+                setDrag({
+                  kind: 'compass-pivot',
+                  offsetX: raw.x - compass.center.x,
+                  offsetY: raw.y - compass.center.y,
+                });
+              }}
+              onStartDragRadius={(e) => {
+                onActivateInstrument?.('compass');
+                capturePointer(e);
+                const raw = getWorldPointUnclamped(e);
+                setDrag({
+                  kind: 'compass-radius',
+                  startRadius: compass.radius,
+                  startDist: dist(compass.center, raw),
+                });
+              }}
+              onStartSweepArc={(e) => {
+                onActivateInstrument?.('compass');
+                capturePointer(e);
+                setDrag({
+                  kind: 'compass-sweep',
+                  startAngle: compass.angle,
+                  currentAngle: compass.angle,
+                  accumulatedDelta: 0,
+                  lastAngle: compass.angle,
+                });
+              }}
+            />
+          );
+        })}
       </svg>
+
+      {/* Helpful 1-click shortcut when instruments are visible but locked in drawing mode */}
+      {!instrumentsInteractive &&
+        onSwitchToInstruments &&
+        (compass.visible || protractor.visible || ruler.visible) && (
+          <button
+            type="button"
+            onClick={onSwitchToInstruments}
+            className="absolute top-2.5 right-3 px-2.5 py-1 text-[11px] font-semibold text-sky-900 bg-sky-50/95 hover:bg-sky-100 border border-sky-200 rounded-md shadow-xs transition-colors"
+          >
+            Instruments locked while drawing · Click to Move Tools (V)
+          </button>
+        )}
 
       {/* Quiet Coordinate Readout in bottom-right corner of drafting sheet */}
       {cursorWorld && (

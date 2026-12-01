@@ -91,7 +91,7 @@ const INITIAL_COMPASS: CompassState = {
 
 const INITIAL_PROTRACTOR: ProtractorState = {
   visible: false,
-  center: { x: 6.0, y: 9.5 },
+  center: { x: 10.0, y: 9.5 },
   rotation: 0,
   sightAngleDeg: 50,
 };
@@ -156,10 +156,21 @@ export default function App() {
     }
   }, [recordedTriangles]);
 
-  // Virtual instrument states
+  // Virtual instrument states & z-order (last item renders on top)
   const [compass, setCompass] = useState<CompassState>(INITIAL_COMPASS);
   const [protractor, setProtractor] = useState<ProtractorState>(INITIAL_PROTRACTOR);
   const [ruler, setRuler] = useState<RulerState>(INITIAL_RULER);
+  const [instrumentOrder, setInstrumentOrder] = useState<Array<'ruler' | 'protractor' | 'compass'>>([
+    'ruler',
+    'protractor',
+    'compass',
+  ]);
+
+  const bringInstrumentToFront = (inst: 'ruler' | 'protractor' | 'compass') => {
+    setInstrumentOrder((prev) =>
+      prev[prev.length - 1] === inst ? prev : [...prev.filter((i) => i !== inst), inst]
+    );
+  };
 
   const activeTask = MPM2D_CHALLENGES[activeTaskIndex];
   const activeConstraint = view === 'custom' ? customConstraint : activeTask.constraint;
@@ -690,7 +701,10 @@ export default function App() {
                   onClick={() => {
                     const nextVis = !compass.visible;
                     setCompass((c) => ({ ...c, visible: nextVis }));
-                    if (nextVis) setTool('select');
+                    if (nextVis) {
+                      bringInstrumentToFront('compass');
+                      setTool('select');
+                    }
                   }}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
                     compass.visible
@@ -707,7 +721,10 @@ export default function App() {
                   onClick={() => {
                     const nextVis = !protractor.visible;
                     setProtractor((p) => ({ ...p, visible: nextVis }));
-                    if (nextVis) setTool('select');
+                    if (nextVis) {
+                      bringInstrumentToFront('protractor');
+                      setTool('select');
+                    }
                   }}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
                     protractor.visible
@@ -724,7 +741,10 @@ export default function App() {
                   onClick={() => {
                     const nextVis = !ruler.visible;
                     setRuler((r) => ({ ...r, visible: nextVis }));
-                    if (nextVis) setTool('select');
+                    if (nextVis) {
+                      bringInstrumentToFront('ruler');
+                      setTool('select');
+                    }
                   }}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
                     ruler.visible
@@ -816,6 +836,9 @@ export default function App() {
               onAddArc={handleAddArc}
               onCastProtractorRay={handleCastProtractorRay}
               onEraseElement={handleEraseElement}
+              onSwitchToInstruments={() => setTool('select')}
+              instrumentOrder={instrumentOrder}
+              onActivateInstrument={bringInstrumentToFront}
             />
 
             {/* Record Triangle & Similarity Comparison Action Strip */}

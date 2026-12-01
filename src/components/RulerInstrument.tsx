@@ -67,6 +67,7 @@ export const RulerInstrument: React.FC<RulerInstrumentProps> = ({
     <g
       transform={`translate(${ox}, ${oy}) rotate(${deg})`}
       style={{ pointerEvents: interactive ? 'auto' : 'none' }}
+      opacity={interactive ? 1 : 0.48}
     >
       {/* Translucent acrylic ruler body; top edge y=0 is the exact drafting edge */}
       <rect
@@ -79,7 +80,15 @@ export const RulerInstrument: React.FC<RulerInstrumentProps> = ({
         stroke="#334155"
         strokeWidth={1.3}
         className={interactive ? 'cursor-grab active:cursor-grabbing' : ''}
-        onPointerDown={interactive ? onStartDragMove : undefined}
+        onPointerDown={
+          interactive
+            ? (e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onStartDragMove(e);
+              }
+            : undefined
+        }
       />
 
       {/* Precision bevel highlight along top drawing edge */}
@@ -129,9 +138,11 @@ export const RulerInstrument: React.FC<RulerInstrumentProps> = ({
           className="cursor-ew-resize"
           onPointerDown={(e) => {
             e.stopPropagation();
+            e.preventDefault();
             onStartDragRotate(e);
           }}
         >
+          <circle cx={0} cy={0} r={22} fill="transparent" />
           <circle
             cx={0}
             cy={0}
